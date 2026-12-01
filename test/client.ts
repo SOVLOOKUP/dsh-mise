@@ -24,8 +24,13 @@ interface ModuleLoaderEntry {
 }
 
 interface SectionRegistration {
-  config: { name: string; id: string; order: number }
+  config: { name: string; id: string; order: number; label: () => unknown }
   render: (props: Record<string, unknown>) => React.ReactElement
+}
+
+interface IconRegistration {
+  config: { name: string; id: string }
+  render: (props: { size?: number; active?: boolean }) => React.ReactElement
 }
 
 type Json = Record<string, unknown>
@@ -190,6 +195,8 @@ const connection = {
 }
 
 let section: SectionRegistration | undefined
+let icon: IconRegistration | undefined
+const injections: string[] = []
 const effects: unknown[] = []
 const ctx = {
   effect(fn: () => unknown) {
@@ -206,11 +213,14 @@ const ctx = {
   },
   slots: {
     inject: (name: string, setup: () => unknown) => {
-      check('registers into settings.section', name === 'settings.section', name)
+      injections.push(name)
       return setup()
     },
     register: (config: SectionRegistration['config'], render: SectionRegistration['render']) => {
-      section = { config, render }
+      // The shell's icon square is a second slot keyed by the same section id;
+      // both registrations land here, and the panel test below wants the section.
+      if (config.name === 'settings.section.icon') icon = { config, render }
+      else section = { config, render }
       return () => undefined
     },
   },
@@ -221,9 +231,19 @@ moduleExports.apply(ctx)
 check('the stylesheet is injected through the effect seam', styleNodes.length === 1, styleNodes.length)
 check('the stylesheet is scoped to this plugin', styleNodes[0]?.dataset['plugin'] === '@sovlookup/dsh-mise', styleNodes[0]?.dataset)
 check('the stylesheet carries the panel CSS', (styleNodes[0]?.textContent.length ?? 0) > 1000, styleNodes[0]?.textContent.length)
+check(
+  'it injects the section and the icon square, nothing else',
+  JSON.stringify(injections) === '["settings.section","settings.section.icon"]',
+  injections,
+)
 check('the section is registered', section !== undefined)
 check('section id is mise', section?.config.id === 'mise', section?.config.id)
 check('section order is 48', section?.config.order === 48, section?.config.order)
+// The row's text stays text: the glyph is the icon slot's job now, and putting
+// it back in the label is exactly the double icon this test guards against.
+check('the label is plain text', typeof section?.config.label() === 'string', section?.config.label())
+check('the icon square is claimed', icon !== undefined && icon.config.name === 'settings.section.icon', icon?.config)
+check('the icon square uses the section id', icon?.config.id === 'mise', icon?.config.id)
 
 // ── render the page the way the settings shell does ──────────────────────────
 if (section === undefined) throw new Error('test: no settings.section was registered')
@@ -290,6 +310,28 @@ const click = async (node: Node | undefined): Promise<void> => {
     await Promise.resolve()
   })
 }
+
+// ── the icon square holds one glyph, not a glyph plus the shell's gear ───────
+// The shell paints exactly one icon per row and falls back to its gear when no
+// entry claims the square; this plugin claims it, so the square must render the
+// plugin's glyph alone and the label must not carry a second one.
+if (icon === undefined) throw new Error('test: no settings.section.icon was registered')
+let iconRenderer: TestRenderer.ReactTestRenderer | undefined
+await act(async () => {
+  iconRenderer = TestRenderer.create(icon!.render({ size: 16, active: true }))
+})
+const glyphs = findNodes(iconRenderer?.toJSON() ?? null, (entry) => entry.type === 'svg')
+check('the icon square renders exactly one glyph', glyphs.length === 1, glyphs.length)
+check(
+  'the glyph is drawn at the shell size',
+  glyphs[0]?.props['width'] === 16 && glyphs[0]?.props['height'] === 16,
+  glyphs[0]?.props,
+)
+check(
+  'the glyph is the nav glyph',
+  String(glyphs[0]?.props['className'] ?? '').includes('dsmise-nav-glyph'),
+  glyphs[0]?.props['className'],
+)
 
 check('the image toolchains are folded away', tree.includes('systemTools'), tree.slice(0, 400))
 const foldHead = buttonsNow((entry) => String(entry.props['className'] ?? '').includes('dsmise-fold-head'))[0]

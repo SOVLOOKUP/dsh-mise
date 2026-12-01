@@ -88,10 +88,29 @@ interface SettingsSectionConfig<Props> {
   readonly inject: () => Props
 }
 
-/** `ctx.slots`: the shell's settings-section table. */
+/**
+ * One settings nav-icon registration.
+ *
+ * `id` must be the section's own id: the shell looks the entry up by that key
+ * when it paints that row's icon square, and only a match keeps it from drawing
+ * the generic gear it reserves for ids it does not know.
+ */
+interface SettingsSectionIconConfig {
+  readonly name: 'settings.section.icon'
+  readonly id: string
+}
+
+/** What the shell hands the icon square: its pixel size, and whether the row is selected. */
+interface SectionIconProps {
+  readonly size?: number | undefined
+  readonly active?: boolean | undefined
+}
+
+/** `ctx.slots`: the shell's settings-section table, and the icon square beside each row. */
 interface SlotsService {
-  inject(name: 'settings.section', register: () => void): void
+  inject(name: 'settings.section' | 'settings.section.icon', register: () => void): void
   register<Props>(config: SettingsSectionConfig<Props>, render: (props: Props) => ReactNS.ReactNode): void
+  register(config: SettingsSectionIconConfig, render: (props: SectionIconProps) => ReactNS.ReactNode): void
 }
 
 /** The `apply(ctx)` surface this page uses. */
@@ -634,11 +653,9 @@ window.__ModuleLoader__.load({
       '.dsmise-btn:active:not(:disabled){transform:none}',
       '.dsmise-live{animation:none}',
       '}',
-      // The settings nav gives every unknown section the generic gear; the row
-      // glyph is drawn by the label instead (same shape dsh-vaultwarden uses).
-      '.dsmise-nav-label{display:inline-flex;align-items:center;gap:8px;min-width:0}',
-      '.dsmise-nav-glyph{flex:none;width:16px;height:16px;color:inherit}',
-      '.dsmise-nav-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      // The glyph is registered into the shell's own icon square, so the row
+      // itself stays plain text and these rules only shape that one square.
+      '.dsmise-nav-glyph{flex:none;display:block;color:inherit}',
     ].join('')
 
     // ── narrowing untrusted payloads ──────────────────────────────────────────
@@ -956,7 +973,6 @@ window.__ModuleLoader__.load({
         'Component',
         'useCallback',
         'useEffect',
-        'useLayoutEffect',
         'useMemo',
         'useRef',
         'useState',
@@ -1007,12 +1023,7 @@ window.__ModuleLoader__.load({
       readonly invoke: Invoke
     }
 
-    /** The settings row's label: the text the glyph sits beside. */
-    interface NavLabelProps {
-      readonly text: string
-    }
-
-    /** What the nav glyph takes: the size the shell draws it at, and a class hook. */
+    /** What an icon component takes: the size the shell draws it at, and a class hook. */
     interface IconProps {
       readonly size?: number | undefined
       readonly className?: string | undefined
@@ -1192,12 +1203,14 @@ window.__ModuleLoader__.load({
       return navIconCache
     }
 
-    /** The fallback glyph: two chevrons, drawn by hand at 16px on the same grid. */
-    const FallbackGlyph: ReactNS.FC = () =>
+    /** The fallback glyph: two chevrons, drawn by hand at the shell's 16px grid. */
+    const FallbackGlyph: ReactNS.FC<SectionIconProps> = ({ size = 16 }) =>
       h(
         'svg',
         {
           className: 'dsmise-nav-glyph',
+          width: size,
+          height: size,
           viewBox: '0 0 16 16',
           fill: 'none',
           stroke: 'currentColor',
@@ -1211,26 +1224,18 @@ window.__ModuleLoader__.load({
       )
 
     /**
-     * The nav row for this section: glyph plus text.
+     * The glyph in front of this section's nav row.
      *
-     * `settings.section` registration carries no icon, and the shell draws the
-     * generic gear for every id it does not know, so the glyph lives inside the
-     * label — a React node is what the shell renders there — and the host's own
-     * gear (a direct `svg` child of the row button) is hidden once it appears.
+     * It goes into the shell's own icon square (`settings.section.icon`) — the
+     * seat the shell marks `aria-hidden` and paints a generic gear into when no
+     * entry claims it. Registering there replaces that gear instead of adding a
+     * second glyph beside it, which is what the label used to do by drawing its
+     * own icon and hiding the host's. A shell old enough to have no icon square
+     * simply keeps its own glyph; the row text still reads the same.
      */
-    function NavLabel({ text }: NavLabelProps) {
-      const ref = React.useRef<HTMLSpanElement | null>(null)
-      React.useLayoutEffect(() => {
-        const svg = ref.current?.closest('button')?.querySelector<SVGElement>(':scope > svg')
-        if (svg) svg.style.display = 'none'
-      }, [text])
+    const NavGlyph: ReactNS.FC<SectionIconProps> = ({ size = 16 }) => {
       const Icon = platformIcon()
-      return h(
-        'span',
-        { className: 'dsmise-nav-label', ref },
-        Icon ? h(Icon, { size: 16, className: 'dsmise-nav-glyph' }) : h(FallbackGlyph, null),
-        h('span', { className: 'dsmise-nav-text' }, text),
-      )
+      return Icon ? h(Icon, { size, className: 'dsmise-nav-glyph' }) : h(FallbackGlyph, { size })
     }
 
     class PanelBoundary extends React.Component<PanelBoundaryProps, PanelBoundaryState> {
@@ -2552,19 +2557,25 @@ window.__ModuleLoader__.load({
             name: 'settings.section',
             id: SECTION_ID,
             order: SECTION_ORDER,
+            // Plain text: the glyph is the shell's icon square, not a prefix.
             label: () => {
-              let text = 'mise'
               try {
-                text = t('nav')
+                return t('nav')
               } catch {
                 // A page whose locale is not ready still gets a readable row.
+                return 'mise'
               }
-              return h(NavLabel, { text })
             },
             inject: () => ({ t, invoke }),
           },
           (props) => h(PanelBoundary, { t: props.t }, h(MisePanel, props)),
         ),
+      )
+
+      // Claim the icon square for this section id: the shell then paints this
+      // glyph where it would otherwise fall back to the generic gear.
+      ctx.slots.inject('settings.section.icon', () =>
+        ctx.slots.register({ name: 'settings.section.icon', id: SECTION_ID }, (props) => h(NavGlyph, props)),
       )
     }
 

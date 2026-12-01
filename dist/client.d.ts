@@ -64,10 +64,27 @@ interface SettingsSectionConfig<Props> {
     readonly label: () => ReactNS.ReactNode;
     readonly inject: () => Props;
 }
-/** `ctx.slots`: the shell's settings-section table. */
+/**
+ * One settings nav-icon registration.
+ *
+ * `id` must be the section's own id: the shell looks the entry up by that key
+ * when it paints that row's icon square, and only a match keeps it from drawing
+ * the generic gear it reserves for ids it does not know.
+ */
+interface SettingsSectionIconConfig {
+    readonly name: 'settings.section.icon';
+    readonly id: string;
+}
+/** What the shell hands the icon square: its pixel size, and whether the row is selected. */
+interface SectionIconProps {
+    readonly size?: number | undefined;
+    readonly active?: boolean | undefined;
+}
+/** `ctx.slots`: the shell's settings-section table, and the icon square beside each row. */
 interface SlotsService {
-    inject(name: 'settings.section', register: () => void): void;
+    inject(name: 'settings.section' | 'settings.section.icon', register: () => void): void;
     register<Props>(config: SettingsSectionConfig<Props>, render: (props: Props) => ReactNS.ReactNode): void;
+    register(config: SettingsSectionIconConfig, render: (props: SectionIconProps) => ReactNS.ReactNode): void;
 }
 /** The `apply(ctx)` surface this page uses. */
 interface ClientContext {
