@@ -15,33 +15,30 @@ jobs:
   publish:
     runs-on: docker
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Install and build
-        run: |
-          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
-          npm run build
-
-      - name: Publish to Forgejo npm registry
+      - name: Clone, version and publish
         env:
           NPM_AUTH: ${{ secrets.NPM_AUTH }}
           PROBE: ${{ github.event.inputs.probe }}
+          REF: ${{ github.ref_name }}
         run: |
           set -eu
+          # No marketplace actions and no npm install: the runner image already has
+          # node, and dist/ is committed. This keeps the job fully offline except for
+          # the Gitea host itself.
+          CREDS=$(printf '%s' "$NPM_AUTH" | base64 -d)
+          git clone --depth 1 --branch "$REF" \
+            "https://$CREDS@git.metapoint.tech:8443/sovlookup/dsh-mise.git" src
+          cd src
           if [ -n "${PROBE:-}" ]; then
             npm version "$PROBE" --no-git-tag-version
           fi
           # The 1Panel WAF in front of the registry rejects request bodies that
-          # contain backticks. npm includes the README in the publish metadata, and
-          # README code fences contain backticks, so override it with a short,
-          # backtick-free string. The tarball still ships the real README.md.
+          # contain backticks. npm puts the README in the publish metadata and README
+          # code fences contain backticks, so override it with a short, backtick-free
+          # string. The tarball still ships the real README.md.
           npm pkg set readme="Full documentation is in README.md in the repository."
           BASE="https://git.metapoint.tech:8443"
           HOSTPATH="${BASE#*://}"
           printf 'registry=%s/api/packages/sovlookup/npm/\n//%s/api/packages/sovlookup/npm/:_auth=%s\n' \
             "$BASE" "$HOSTPATH" "$NPM_AUTH" > "$HOME/.npmrc"
-          npm publish --access restricted
+          npm publish --ignore-scripts --access restricted
