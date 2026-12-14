@@ -687,6 +687,50 @@ check(
   calls.slice(beforeClear).map((entry) => `${entry.method}:${JSON.stringify(entry.args)}`),
 )
 
+// ── the check is visible while it runs ───────────────────────────────────────
+// `mise outdated` leaves the machine; on a slow release source it answers
+// late. Until it does, the head must say so, otherwise the page reads as
+// "no tool has a new version" for the whole wait (the reported symptom).
+let releaseUpdates: ((value: unknown) => void) | undefined
+const hangingInvoke = async (method: string, args: Json = {}): Promise<unknown> => {
+  if (method === 'updates') {
+    return new Promise((resolve) => {
+      releaseUpdates = resolve
+    })
+  }
+  return invoke(method, args)
+}
+let pendingRenderer: TestRenderer.ReactTestRenderer | undefined
+await act(async () => {
+  pendingRenderer = TestRenderer.create(view.render({ t, invoke: hangingInvoke }))
+  for (let flush = 0; flush < 12; flush += 1) await Promise.resolve()
+})
+const pendingTree = JSON.stringify(pendingRenderer?.toJSON() ?? null)
+check('the panel is drawn while the check runs', (pendingRenderer?.toJSON() ?? null) !== null, pendingTree.slice(0, 200))
+check('the update check announces itself while it runs', pendingTree.includes('updatesChecking'), pendingTree.slice(0, 500))
+check('the checking mark is a live status', pendingTree.includes('dsmise-checking'), pendingTree.slice(0, 500))
+await act(async () => {
+  releaseUpdates?.({ directory: '/workspace', tools: [] })
+  for (let flush = 0; flush < 12; flush += 1) await Promise.resolve()
+})
+const settledTree = JSON.stringify(pendingRenderer?.toJSON() ?? null)
+check('and the mark leaves once it answers', !settledTree.includes('updatesChecking'), settledTree.slice(0, 500))
+
+// A check that never answers must not read as "everything is current".
+const failingInvoke = async (method: string, args: Json = {}): Promise<unknown> => {
+  if (method === 'updates') throw new Error('test: the release source is unreachable')
+  return invoke(method, args)
+}
+let failRenderer: TestRenderer.ReactTestRenderer | undefined
+await act(async () => {
+  failRenderer = TestRenderer.create(view.render({ t, invoke: failingInvoke }))
+  for (let flush = 0; flush < 12; flush += 1) await Promise.resolve()
+})
+const failTree = JSON.stringify(failRenderer?.toJSON() ?? null)
+check('a failed check is labelled, not silent', failTree.includes('updatesFailed'), failTree.slice(0, 500))
+check('a failed check is not drawn as still running', !failTree.includes('updatesChecking'), failTree.slice(0, 500))
+check('the panel still draws its table when the check failed', failTree.includes('dsmise-sec'), failTree.slice(0, 400))
+
 const failed = results.filter((r) => !r.ok)
 for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.ok ? '' : '  -> ' + JSON.stringify(r.detail)}`)
 console.log(failed.length === 0 ? '\nALL PASS' : `\n${failed.length} FAILED`)

@@ -430,6 +430,9 @@ window.__ModuleLoader__.load({
       updateHint: '有新版本',
       updateConfig: '配置要',
       updateOpen: '点击查看可安装的版本',
+      updatesChecking: '检查更新中…',
+      updatesFailed: '更新状态没拿到',
+      updatesFailedHint: '版本源没连上或太慢，点「刷新」重试；不影响下面表格的使用。',
       install: '安装',
       installing: '安装中…',
       progressElapsed: '已用',
@@ -491,6 +494,9 @@ window.__ModuleLoader__.load({
       updateHint: 'new release',
       updateConfig: 'config asks',
       updateOpen: 'Click to see the versions you can install',
+      updatesChecking: 'checking for updates…',
+      updatesFailed: 'update status unavailable',
+      updatesFailedHint: 'The release source did not answer (offline or too slow). Press Refresh to retry; the table below still works.',
       install: 'Install',
       installing: 'Installing…',
       progressElapsed: 'Elapsed',
@@ -524,6 +530,11 @@ window.__ModuleLoader__.load({
       '.dsmise-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between}',
       '.dsmise-row-main{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}',
       '.dsmise-name{font-weight:600}',
+      // The update check leaves the machine and can take a while on a slow
+      // release source; the title says it is working instead of leaving the
+      // page looking like "no new releases".
+      '.dsmise-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}',
+      '.dsmise-checking{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
       '.dsmise-dim{color:var(--dsw-alias-label-secondary)}',
       '.dsmise-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;padding:1px 8px;font-size:12px;line-height:18px;background:var(--dsw-alias-bg-layer-2)}',
       '.dsmise-chip.is-active{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}',
@@ -1519,6 +1530,23 @@ window.__ModuleLoader__.load({
       const [progress, setProgress] = useState<JobSnapshot | null>(null)
       const [system, setSystem] = useState<SystemAnswer | null>(null)
       const [updates, setUpdates] = useState<UpdatesAnswer | null>(null)
+      /**
+       * Whether the update check is still in flight.
+       *
+       * `updates` is fired beside the table and answers late on a slow release
+       * source; without this flag the page is indistinguishable from "nothing
+       * newer", so the head carries a live "checking" mark for that window.
+       */
+      const [updatesPending, setUpdatesPending] = useState(false)
+      /**
+       * Whether the last update check never produced an answer.
+       *
+       * A failed check still carries no hint (no hint is better than a wrong
+       * one), but it must not read as "nothing newer": the head labels the
+       * silence so a slow or blocked release source is distinguishable from a
+       * genuinely up-to-date machine.
+       */
+      const [updatesFailed, setUpdatesFailed] = useState(false)
       /** Tools whose version sub-table is open, by tool name. */
       const [openTools, setOpenTools] = useState<string[]>([])
       /** Whether the image's own toolchains are unfolded. */
@@ -1553,15 +1581,25 @@ window.__ModuleLoader__.load({
        * It is the one read that leaves the machine — mise asks each tool's own
        * release source — so the table never waits for it: it rides beside the
        * other reads and its hint appears when it lands. A failure (offline, a
-       * registry that will not answer) is not a panel state: no hint is better
-       * than a wrong one, so the row simply carries none.
+       * registry that will not answer) puts no hint on any row — no hint is
+       * better than a wrong one — but the head says the check did not finish,
+       * so the silence is labelled instead of masquerading as "all current".
        */
       const checkUpdates = useCallback(async () => {
+        if (mounted.current) setUpdatesPending(true)
         try {
           const data = await invoke('updates', cwd ? { cwd } : {})
-          if (mounted.current) setUpdates(data)
+          if (mounted.current) {
+            setUpdates(data)
+            setUpdatesFailed(false)
+          }
         } catch {
-          if (mounted.current) setUpdates(null)
+          if (mounted.current) {
+            setUpdates(null)
+            setUpdatesFailed(true)
+          }
+        } finally {
+          if (mounted.current) setUpdatesPending(false)
         }
       }, [cwd, invoke])
 
@@ -1931,7 +1969,34 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'dsmise' },
-        h('div', { className: 'dsmise-head' }, h('h2', null, t('title'))),
+        h(
+          'div',
+          { className: 'dsmise-head' },
+          h('h2', null, t('title')),
+          // A read that leaves the machine: say it is running, so a slow
+          // release source does not read as "no toolchain has a new version".
+          updatesPending
+            ? h(
+                'span',
+                { className: 'dsmise-checking', role: 'status', 'aria-live': 'polite' },
+                h('span', { className: 'dsmise-live', 'aria-hidden': 'true' }),
+                t('updatesChecking'),
+              )
+            : // The check ran and never answered: label the silence rather than
+              // let it look like every toolchain is already at its newest.
+              updatesFailed
+              ? h(
+                  'span',
+                  {
+                    className: 'dsmise-checking',
+                    title: t('updatesFailedHint'),
+                    role: 'status',
+                    'aria-live': 'polite',
+                  },
+                  t('updatesFailed'),
+                )
+              : null,
+        ),
 
         // Only what went wrong is worth a line up here; the healthy version and
         // binary are in `mise_status` and the tools.

@@ -37,6 +37,18 @@ export function errorDetails(error) {
     return details !== null && typeof details === 'object' ? details : {};
 }
 const MAX_BUFFER = 8 * 1024 * 1024;
+/**
+ * How long `mise outdated` is allowed to run.
+ *
+ * It is the one read that leaves the machine: mise asks every tool's own
+ * release source for its newest version, so a stale version cache or a slow
+ * upstream makes it far slower than the local reads. The shared read timeout
+ * (20s) killed the whole answer while it was still working, which the panel
+ * then read as "no tool has a new version". A dedicated ceiling gives a
+ * slow-but-reachable network the room to answer; the panel shows a live
+ * "checking" mark while it runs, so the wait is visible rather than silent.
+ */
+const UPDATES_TIMEOUT_MS = 60_000;
 /** Trim a log to its tail: an install log is thousands of lines and the model needs the end. */
 export function tail(text, maxLines = 40) {
     const lines = String(text ?? '')
@@ -418,7 +430,10 @@ export class Mise {
      */
     async updates(cwd) {
         const directory = this.directory(cwd);
-        const payload = await this.json(['outdated', '--inactive', '--bump', '--json'], { cwd: directory });
+        const payload = await this.json(['outdated', '--inactive', '--bump', '--json'], {
+            cwd: directory,
+            timeoutMs: UPDATES_TIMEOUT_MS,
+        });
         return { directory, tools: narrowOutdated(payload) };
     }
     /** Tool names the registries know, for the panel's search box. */
