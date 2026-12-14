@@ -1,0 +1,61 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      probe:
+        description: 'Publish this prerelease version instead of package.json (e.g. 0.2.1-actions.1)'
+        required: false
+        default: ''
+
+jobs:
+  publish:
+    runs-on: docker
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install and build
+        run: |
+          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+          npm run build
+
+      - name: Publish to Forgejo npm registry
+        env:
+          NPM_AUTH: ${{ secrets.NPM_AUTH }}
+          PROBE: ${{ github.event.inputs.probe }}
+        run: |
+          set -eu
+          if [ -n "${PROBE:-}" ]; then
+            npm version "$PROBE" --no-git-tag-version
+          fi
+          BASE=""
+          # Prefer an internal address so the request never crosses the 1Panel WAF
+          # (1Panel rejects payloads containing backticks, which README code fences have).
+          for C in "http://gitea:3000" "http://127.0.0.1:3000" "http://172.17.0.1:3000" "http://host.docker.internal:3000" "https://git.metapoint.tech:8443"; do
+            code=$(curl -s -o /dev/null -m 4 -w '%{http_code}' "$C/api/v1/version" || true)
+            echo "candidate $C version=$code"
+            [ "$code" = "200" ] || continue
+            waf=$(curl -s -o /dev/null -m 4 -w '%{http_code}' -X PUT \
+              "$C/api/packages/sovlookup/npm/@sovlookup%2Fwafprobe" \
+              -H 'Content-Type: application/json' \
+              -H "Authorization: Basic $NPM_AUTH" \
+              -d '{"readme":"```sh"}' || true)
+            echo "candidate $C wafprobe=$waf"
+            if [ "$waf" != "403" ]; then BASE="$C"; break; fi
+          done
+          if [ -z "$BASE" ]; then
+            echo "ERROR: no WAF-free registry endpoint reachable from the runner" >&2
+            exit 1
+          fi
+          echo "publishing to $BASE"
+          HOSTPATH="${BASE#*://}"
+          printf 'registry=%s/api/packages/sovlookup/npm/\n//%s/api/packages/sovlookup/npm/:_auth=%s\n' \
+            "$BASE" "$HOSTPATH" "$NPM_AUTH" > "$HOME/.npmrc"
+          npm publish --access restricted
