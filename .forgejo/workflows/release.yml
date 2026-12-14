@@ -22,6 +22,7 @@ jobs:
           REF: ${{ github.ref_name }}
         run: |
           set -eu
+          REF="${REF:-main}"
           # No marketplace actions and no npm install: the runner image already has
           # node, and dist/ is committed. This keeps the job fully offline except for
           # the Gitea host itself.
